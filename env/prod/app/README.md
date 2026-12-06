@@ -22,7 +22,7 @@ which checks out `app` + `proto` side by side; see `app/Dockerfile`).
 
 - The shared external `pmapa` network.
 - The [gateway](../gateway) running on it, with its `location /` → `app:8080`
-  route (already in `env/gateway/nginx.conf`).
+  route (already in `env/gateway/routes.caddy`).
 
 ## Deploy
 

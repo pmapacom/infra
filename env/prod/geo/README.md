@@ -28,7 +28,7 @@ dictionary is not user data, and the country/city pickers must work before
 sign-in (onboarding, offline mode) and be crawlable on the public `/explore`
 pages. The gateway still strips any client-supplied `X-User-Id`.
 
-That route lives in `env/gateway/nginx.conf` and is baked into the gateway
+That route lives in `env/gateway/routes.caddy` and is baked into the gateway
 image, so it only appears after the gateway image is rebuilt (infra CI does that
 on any push touching `env/gateway/**`) and `env/prod/gateway` is redeployed.
 

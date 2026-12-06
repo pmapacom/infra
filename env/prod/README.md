@@ -121,7 +121,7 @@ Scale a stateless service horizontally (the gateway load-balances via Docker DNS
 - **Media bytes leave the box.** `media` stores objects in Cloudflare R2 and
   serves reads from a CDN domain bound to that bucket, so image traffic never
   touches this host or the gateway. Only uploads pass through the app tier.
-- **TLS.** This gateway speaks plain HTTP; terminate TLS at an outer edge (LB /
-  Cloudflare) in front of it, as noted in `env/gateway/nginx.conf`.
+- **TLS.** The gateway (Caddy) terminates TLS itself for GATEWAY_DOMAIN with
+  auto-renewed Let's Encrypt certificates; see env/prod/gateway.
 - **No `depends_on` across composes.** Services are deployed independently and
   retry their dependencies on boot, so start order doesn't matter.

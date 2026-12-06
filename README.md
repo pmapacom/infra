@@ -3,7 +3,7 @@
 > Plan it. Map it. Share it.
 
 A travel-journal app: a Flutter client (`app/`) over a Go + Connect-RPC
-microservice backend, fronted by an nginx gateway that verifies tokens and is the
+microservice backend, fronted by a Caddy gateway that verifies tokens and is the
 single front door for every service.
 
 📦 **Infra repo:** <https://github.com/pmapacom/infra> — the public deploy units
@@ -53,8 +53,8 @@ flutter run --dart-define=PMAPA_API_URL=http://localhost:8088
                             host :8088
                                 │
                  ┌──────────────▼───────────────────────────┐
-                 │  gateway (nginx)                          │
-   Flutter app ─►│   1. auth_request ─► auth /internal/verify│
+                 │  gateway (Caddy)                          │
+   Flutter app ─►│   1. forward_auth ─► auth /internal/verify│
                  │   2. strip client X-User-Id, inject trusted│
                  │   3. route by proto domain                 │
                  └───┬──────────────────────┬─────────────────┘

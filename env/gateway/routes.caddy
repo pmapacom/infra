@@ -1,0 +1,152 @@
+# PMapa gateway routes (Caddy). Shared by both entrypoints:
+#   Caddyfile        prod: HTTPS + domain from GATEWAY_DOMAIN
+#   Caddyfile.local  local stack + test contour: plain HTTP on :8080
+# so the request path is identical everywhere.
+#
+# Security invariants:
+#   * a client-supplied X-User-Id is NEVER trusted: it is deleted from every
+#     request first; on authenticated routes it is set only from auth's
+#     /internal/verify response (forward_auth copy_headers);
+#   * the original method + URI go to /internal/verify (X-Original-Method /
+#     X-Original-URI) so auth can check the DPoP htm/htu binding;
+#   * X-Forwarded-Proto/Host/For and X-Real-IP come from the real connection.
+#     No trusted_proxies is configured, so Caddy discards client-supplied
+#     X-Forwarded-*. If a CDN/LB is ever put in front, add trusted_proxies;
+#   * back-end services must be reachable ONLY through this gateway.
+
+# Proxy to one upstream. Caddy resolves the name per request, so services can
+# start after the gateway and scale to N replicas without a reload.
+(upstream) {
+	reverse_proxy {args[0]} {
+		# auth's login guard keys on X-Real-IP (auth/internal/service/loginguard.go).
+		header_up X-Real-IP {remote_host}
+		# Connect server-streams (MessageService/Subscribe) must reach the client
+		# immediately.
+		flush_interval -1
+	}
+}
+
+# Authenticate via auth. forward_auth never sends the request body, so large
+# uploads cannot break the auth subrequest.
+(verify) {
+	forward_auth auth:8080 {
+		uri /internal/verify
+		header_up X-Original-Method {method}
+		header_up X-Original-URI {uri}
+		copy_headers X-User-Id
+	}
+}
+
+(public) {
+	request_body {
+		max_size 1MiB
+	}
+	import upstream {args[0]}
+}
+
+(authed) {
+	request_body {
+		max_size 1MiB
+	}
+	import verify
+	import upstream {args[0]}
+}
+
+(gateway) {
+	@rpc path_regexp ^/pmapa\.
+	@preflight {
+		method OPTIONS
+		path_regexp ^/pmapa\.
+	}
+	# Dev CORS: only a browser on http(s)://localhost:<port> or 127.0.0.1:<port>
+	# gets its origin reflected. Native/mobile clients and real web traffic get
+	# no CORS headers at all.
+	@cors {
+		path_regexp ^/pmapa\.
+		header_regexp Origin ^https?://(localhost|127\.0\.0\.1):\d+$
+	}
+
+	@auth_public path_regexp ^/pmapa\.auth\.v1\.AuthService/(Register|Login|LoginWithOidc|Refresh|Logout|RequestPasswordReset|ResetPassword|WhoAmI)$
+	@auth_private path_regexp ^/pmapa\.auth\.v1\.AuthService/(ListSessions|RevokeSession|DeleteAccount|ChangePassword|SetEmail)$
+	# End-user read surface only. The s2s write path (pmapa.api.email /
+	# pmapa.api.notify) and stats (pmapa.api.stats) have no route: 404.
+	@notification path_regexp ^/pmapa\.notification\.v\d+\.NotificationService/(ListNotifications|MarkNotificationsRead|RegisterDevice|UnregisterDevice|GetNotificationPrefs|UpdateNotificationPrefs)$
+	@media_rpc path_regexp ^/pmapa\.media\.v\d+\.
+	# Public reads: geo dictionary, shop and stay browsing (identity stripped).
+	@geo path_regexp ^/pmapa\.geo\.v\d+\.GeoService/
+	@store_public path_regexp ^/pmapa\.store\.v\d+\.StoreService/(GetGood|ListGoods)$
+	@stay_public path_regexp ^/pmapa\.stay\.v\d+\.StayService/(GetStay|ListStays)$
+	# Generic authenticated routing by proto package. Adding a service = add its
+	# name here. The regex is the allowlist: the upstream host comes from it.
+	@domain path_regexp domain ^/pmapa\.(user|travel|post|message|store|stay)\.v\d+\.
+
+	# route = executed strictly top to bottom; the handle blocks inside are
+	# mutually exclusive, the first match wins.
+	route {
+		request_header -X-User-Id
+
+		header @cors {
+			Access-Control-Allow-Origin {header.Origin}
+			Access-Control-Allow-Credentials true
+			Access-Control-Allow-Methods "POST, GET, OPTIONS"
+			Access-Control-Allow-Headers "Content-Type, Connect-Protocol-Version, Connect-Timeout-Ms, Authorization, DPoP"
+			Access-Control-Expose-Headers "Content-Type, Connect-Protocol-Version, DPoP-Nonce"
+			Access-Control-Max-Age 86400
+			Vary Origin
+		}
+		# A preflight carries no Authorization/DPoP, so it is answered before auth.
+		respond @preflight 204
+
+		handle @auth_public {
+			import public auth:8080
+		}
+		handle @auth_private {
+			import authed auth:8080
+		}
+		handle @notification {
+			import authed notification:8080
+		}
+		# Uploads carry raw image bytes (up to 5 MiB); every other route keeps 1 MiB.
+		handle @media_rpc {
+			request_body {
+				max_size 8MiB
+			}
+			import verify
+			import upstream media:8080
+		}
+		handle @geo {
+			import public geo:8080
+		}
+		handle @store_public {
+			import public store:8080
+		}
+		handle @stay_public {
+			import public stay:8080
+		}
+		handle @domain {
+			import authed {re.domain.1}:8080
+		}
+		# Any other /pmapa.* RPC: fail closed.
+		handle @rpc {
+			respond 404
+		}
+
+		# Public image bytes: unguessable ids, no auth (Image.network sends none).
+		handle /media/* {
+			import public media:8080
+		}
+		# Public key set for independent access-token verification.
+		handle /.well-known/jwks.json {
+			import public auth:8080
+		}
+		handle /healthz {
+			respond "ok" 200
+		}
+
+		# Next.js web frontend, same origin as the API (no CORS, DPoP host intact).
+		handle {
+			encode zstd gzip
+			import public front:8080
+		}
+	}
+}

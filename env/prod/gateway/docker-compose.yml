@@ -1,12 +1,14 @@
-# Cloud front door — the ONLY published service. Terminate TLS at an outer edge
-# (LB / Cloudflare) in front of this; the gateway itself speaks plain HTTP on the
-# published port and authenticates every request (auth_request → auth), then
-# routes by proto domain to the back-ends over the shared pmapa network.
+# Cloud front door: the ONLY published service. Caddy terminates HTTPS itself
+# (Let's Encrypt, auto-renewed), redirects HTTP->HTTPS and www -> apex, then
+# authenticates every request (forward_auth -> auth) and routes by proto domain
+# to the back-ends over the shared pmapa network.
 #
-# The nginx config is BAKED INTO the image (built from env/gateway by the infra
-# CI) — no host bind mounts, which are fragile under Portainer git stacks. To
-# change the config: edit env/gateway/* and push; CI rebuilds the image, then
-# redeploy this stack. No .env — to change the public port, edit the mapping below.
+# The config is BAKED INTO the image (built from env/gateway by the infra CI),
+# no host bind mounts. To change it: edit env/gateway/* and push; CI rebuilds the
+# image, then redeploy this stack.
+#
+# Requirements: DNS A records for GATEWAY_DOMAIN and www.GATEWAY_DOMAIN point at
+# this host; ports 80 and 443 (tcp + udp) are open.
 #
 #   docker compose pull && docker compose up -d
 name: pmapa-gateway
@@ -15,9 +17,21 @@ services:
   gateway:
     image: ghcr.io/pmapacom/gateway:latest
     restart: unless-stopped
+    environment:
+      GATEWAY_DOMAIN: ${GATEWAY_DOMAIN:-pmapa.com}
     ports:
-      # Public HTTP port (behind your TLS edge) : container listens on :8080.
-      - "80:8080"
+      - "80:80"         # ACME HTTP challenge + redirect to HTTPS
+      - "443:443"       # HTTPS (HTTP/1.1 + HTTP/2)
+      - "443:443/udp"   # HTTP/3
+    volumes:
+      # Certificates + ACME account. Without a persistent volume every recreate
+      # re-issues certificates and can hit Let's Encrypt rate limits.
+      - caddy-data:/data
+      - caddy-config:/config
+
+volumes:
+  caddy-data:
+  caddy-config:
 
 networks:
   default:

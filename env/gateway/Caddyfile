@@ -1,0 +1,20 @@
+# PMapa gateway, PRODUCTION entrypoint: HTTPS on 443, HTTP->HTTPS redirect on
+# 80, HTTP/2 + HTTP/3. Certificates are issued and renewed automatically and
+# kept in /data (must be a persistent volume).
+#
+# GATEWAY_DOMAIN (env) is the public domain, e.g. pmapa.com.
+# www.<domain> gets its own certificate and redirects to <domain>.
+{
+	admin off
+}
+
+import routes.caddy
+
+www.{$GATEWAY_DOMAIN} {
+	redir https://{$GATEWAY_DOMAIN}{uri} permanent
+}
+
+{$GATEWAY_DOMAIN} {
+	header Strict-Transport-Security "max-age=31536000"
+	import gateway
+}

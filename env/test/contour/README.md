@@ -6,8 +6,8 @@ tiers, on one private network. Only the gateway is published; every service and
 database is unreachable from the host (mirrors "back-ends only via the gateway").
 
 ```
-             ┌── gateway (nginx, :8088) ──┐
- client ───► │  auth_request → /_verify   │
+             ┌── gateway (Caddy, :8088) ──┐
+ client ───► │  forward_auth → verify     │
              │        │ (auth)            │
              │        ▼ inject X-User-Id  │
              │  route by domain ──► user  │

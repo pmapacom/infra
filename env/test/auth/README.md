@@ -34,7 +34,7 @@ curl -s -X POST $B/ListSessions -H "$CT" -H "Authorization: Bearer $AT" -d '{}'
 
 ## What it proves
 
-- auth_request → `/internal/verify` → verified `X-User-Id` injection;
+- forward_auth → `/internal/verify` → verified `X-User-Id` injection;
 - a forged `X-User-Id` is rejected (no token → 401) / ignored (valid token wins);
 - auth + data tier are not reachable from the host.
 

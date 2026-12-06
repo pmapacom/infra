@@ -1,44 +1,58 @@
-# env/gateway — internal cluster gateway (nginx)
+# env/gateway: cluster gateway (Caddy)
 
-Authenticates every request and routes to the domain services. Runs over **HTTP**;
-TLS termination + real-IP hiding + geo/anycast edge are a **separate outer layer**
-in front of this gateway (a later infra concern).
+Terminates HTTPS (prod), authenticates every request and routes to the domain
+services. One set of routes, two entrypoints:
+
+| File | Used by | What it does |
+|---|---|---|
+| `routes.caddy` | both | All routing and security rules |
+| `Caddyfile` | prod image (default) | HTTPS for `GATEWAY_DOMAIN`, HTTP->HTTPS, `www` -> apex, HSTS, HTTP/2 + HTTP/3 |
+| `Caddyfile.local` | root compose, test contour | Plain HTTP on `:8080`, no certificates |
 
 ## What it does
 
-- **Public auth RPCs** (`Register`/`Login`/`Refresh`/`Logout`/reset/`WhoAmI`,
-  `LoginWithOidc`) pass straight through — rate-limited, with any client
-  `X-User-Id` stripped.
-- **Authenticated RPCs** (`ListSessions`/`RevokeSession`) go through
-  `auth_request → /_verify → auth /internal/verify`. nginx injects the verified
-  `X-User-Id` from the subrequest response.
-- **Domain services** (`/pmapa.<travel|message|store>.vN.*`) route through one
-  generic authenticated block: verify → inject `X-User-Id` → proxy to the
-  upstream from the `$domain → $domain_upstream` map. Adding a service = one map
-  line (+ the domain in the location regex). Unknown domains fall through to 404
-  (fail-closed). Verified live via a mock upstream in the test contour.
-- Forwards the **original method + URI** and client-facing **scheme + host** to
-  `/internal/verify` so auth can check the DPoP `htu`/`htm` binding.
+- **Public auth RPCs** (`Register`/`Login`/`LoginWithOidc`/`Refresh`/`Logout`/
+  reset/`WhoAmI`) pass straight through with any client `X-User-Id` stripped.
+  Brute-force protection lives in auth (login guard keyed on `X-Real-IP`).
+- **Authenticated RPCs** go through `forward_auth -> auth /internal/verify`; the
+  verified `X-User-Id` is copied from the verify response.
+- **Domain services** (`/pmapa.<user|travel|post|message|store|stay>.vN.*`) use
+  one generic authenticated route; the upstream host is taken from the path
+  regex. Adding a service = add its name to `@domain`. Any other `/pmapa.*` is
+  404 (fail-closed), including `pmapa.api.*` s2s contracts and stats.
+- **Public reads**: geo dictionary, `StoreService/GetGood|ListGoods`,
+  `StayService/GetStay|ListStays`, `/media/*`, `/.well-known/jwks.json`.
+- **Body limits**: 1 MiB everywhere, 8 MiB for `pmapa.media.*` uploads.
+  `forward_auth` never sends the body to auth, so uploads can't break verify.
+- **Streams** (`MessageService/Subscribe`) flush immediately (`flush_interval -1`).
+- **Dev CORS**: only `http(s)://localhost:<port>` / `127.0.0.1:<port>` origins
+  get CORS headers; preflight is answered before auth.
+- Everything else goes to the Next.js `front` (same origin, compressed).
 
-## Security invariants (why the config looks the way it does)
+## Security invariants
 
-1. **Never trust client `X-User-Id`** — overwritten on every route (empty on
-   public, verified id on authenticated). The edge + this gateway are the only
-   things that may set it.
-2. **Back-ends reachable only via this gateway** (network isolation) — otherwise
+1. **Never trust client `X-User-Id`**: deleted from every request first, set
+   only from auth's verify response.
+2. **Back-ends reachable only via this gateway** (network isolation), otherwise
    invariant 1 is bypassable.
-3. **DPoP htu** is rebuilt from `X-Forwarded-Proto/Host`; the **edge must set
-   these authoritatively and strip client-supplied ones**. Direct/test access
-   falls back to the gateway's own `$scheme`/`$host`.
-4. Streaming endpoints proxy with `proxy_buffering off` + HTTP/1.1.
+3. **DPoP htm/htu**: `X-Original-Method`/`X-Original-URI` plus
+   `X-Forwarded-Proto`/`Host` go to verify. No `trusted_proxies` is set, so
+   Caddy discards client-supplied `X-Forwarded-*` and uses the real connection.
+   If a CDN/LB is ever put in front, configure `trusted_proxies`.
+4. `X-Real-IP` is always the TCP peer address (auth's login guard reads it).
 
-## Validate / run
+## Domain
+
+The prod domain comes from the `GATEWAY_DOMAIN` env var (see
+`env/prod/gateway`), so the same image works for any domain or a staging host.
+
+## Validate
 
 ```bash
-docker run --rm -v "$PWD":/etc/nginx/gateway:ro nginx:alpine \
-  nginx -t -c /etc/nginx/gateway/nginx.conf
+docker run --rm -e GATEWAY_DOMAIN=pmapa.com -v "$PWD":/etc/caddy:ro caddy:2.11-alpine \
+  caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+docker run --rm -v "$PWD":/etc/caddy:ro caddy:2.11-alpine \
+  caddy validate --config /etc/caddy/Caddyfile.local --adapter caddyfile
 ```
 
-Wired into the test contour compose (auth + gateway + data) as the next step.
-Upstreams use a `resolver` + variable `proxy_pass` so they re-resolve at runtime
-(scale auth to N replicas without reloading nginx).
+The gateway CI workflow runs both before building the image.

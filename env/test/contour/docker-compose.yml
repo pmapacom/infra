@@ -1,5 +1,5 @@
 # Full TEST CONTOUR: gateway + auth + user + their data tiers on one private
-# network. Exercises the real request path app → nginx → auth (verify) → user.
+# network. Exercises the real request path app → gateway (Caddy) → auth (verify) → user.
 # Only the gateway is published; every back-end and data tier is unreachable from
 # the host (enforces "back-ends only via the gateway").
 #
@@ -75,11 +75,12 @@ services:
         condition: service_healthy
     # No published ports — reachable only via the gateway.
 
+  # Caddy with the same routes as prod (env/gateway/routes.caddy), plain HTTP.
   gateway:
-    image: nginx:alpine
+    image: caddy:2.11-alpine
+    command: ["caddy", "run", "--config", "/etc/caddy/Caddyfile.local", "--adapter", "caddyfile"]
     volumes:
-      - ../../gateway/nginx.conf:/etc/nginx/nginx.conf:ro
-      - ../../gateway/snippets:/etc/nginx/gateway/snippets:ro
+      - ../../gateway:/etc/caddy:ro
     ports:
       - "${GATEWAY_PORT:-8088}:8080"
     depends_on:

@@ -6,12 +6,12 @@
 #
 # Request path mirrors production exactly:
 #
-#     Flutter app ─► gateway (nginx, :8088) ─► auth (verify) ─► inject X-User-Id
+#     Flutter app ─► gateway (Caddy, :8088) ─► auth (verify) ─► inject X-User-Id
 #                                            └─► route by domain ─► user / travel / …
 #
 # Design invariants (kept identical to the cluster):
 #   • Only the GATEWAY is the front door for services — auth & user publish NO
-#     ports, so they are reachable only through nginx (client identity is never
+#     ports, so they are reachable only through the gateway (client identity is never
 #     trusted; the gateway strips/injects X-User-Id).
 #   • Postgres is EXTERNAL (80.66.64.227): one database AND one login role per
 #     service, both named pmapa_<svc> — e.g. travel ⇒ user pmapa_travel in
@@ -339,12 +339,13 @@ services:
     # No published ports — reachable only via the gateway.
 
   # ───────────────────────────── gateway ──────────────────────────────
+  # Caddy with the same routes as prod (env/gateway/routes.caddy), plain HTTP.
   gateway:
-    image: nginx:alpine
+    image: caddy:2.11-alpine
     restart: unless-stopped
+    command: ["caddy", "run", "--config", "/etc/caddy/Caddyfile.local", "--adapter", "caddyfile"]
     volumes:
-      - ./env/gateway/nginx.conf:/etc/nginx/nginx.conf:ro
-      - ./env/gateway/snippets:/etc/nginx/gateway/snippets:ro
+      - ./env/gateway:/etc/caddy:ro
     ports:
       - "${GATEWAY_PORT:-8088}:8080"
     depends_on:

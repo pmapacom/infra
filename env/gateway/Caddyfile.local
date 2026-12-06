@@ -1,0 +1,13 @@
+# PMapa gateway, LOCAL / TEST-CONTOUR entrypoint: plain HTTP on :8080, no
+# certificates. Same routes as prod (routes.caddy).
+#   caddy run --config /etc/caddy/Caddyfile.local --adapter caddyfile
+{
+	admin off
+	auto_https off
+}
+
+import routes.caddy
+
+:8080 {
+	import gateway
+}
