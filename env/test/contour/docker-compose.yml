@@ -47,9 +47,9 @@ services:
   # ---- services ----
   auth:
     build:
-      # Repo root so the Dockerfile can copy the local proto module.
-      context: ../../..
-      dockerfile: auth/Dockerfile
+      # Standalone build from the service dir (deps are versioned modules).
+      context: ../../../auth
+      dockerfile: Dockerfile
     environment:
       DATABASE_URL: "postgres://auth:${POSTGRES_PASSWORD}@auth-postgres:5432/auth?sslmode=disable"
       REDIS_URL: "redis://:${REDIS_PASSWORD}@auth-redis:6379/0"
@@ -65,8 +65,9 @@ services:
 
   user:
     build:
-      context: ../../..
-      dockerfile: user/Dockerfile
+      # Standalone build from the service dir (deps are versioned modules).
+      context: ../../../user
+      dockerfile: Dockerfile
     environment:
       DATABASE_URL: "postgres://user:${POSTGRES_PASSWORD}@user-postgres:5432/user?sslmode=disable"
       USER_HTTP_ADDR: ":8080"

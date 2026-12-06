@@ -31,10 +31,9 @@ services:
 
   auth:
     build:
-      # Build context is the repo root so the Dockerfile can copy the local
-      # proto module (auth/go.mod: replace ../proto/gen/go).
-      context: ../../..
-      dockerfile: auth/Dockerfile
+      # Standalone build from the service dir (deps are versioned modules).
+      context: ../../../auth
+      dockerfile: Dockerfile
     environment:
       DATABASE_URL: "postgres://auth:${POSTGRES_PASSWORD}@postgres:5432/auth?sslmode=disable"
       REDIS_URL: "redis://:${REDIS_PASSWORD}@redis:6379/0"
