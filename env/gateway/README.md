@@ -40,6 +40,10 @@ services. One set of routes, two entrypoints:
    Caddy discards client-supplied `X-Forwarded-*` and uses the real connection.
    If a CDN/LB is ever put in front, configure `trusted_proxies`.
 4. `X-Real-IP` is always the TCP peer address (auth's login guard reads it).
+5. **Fail closed after verify**: authenticated routes require auth to return a
+   UUID `X-User-Id`; a 2xx without one (or with a malformed one) is a 401 at the
+   gateway. Verify is always called as exactly `/internal/verify` (client query
+   dropped). Public routes never call verify: empty `X-User-Id` = anonymous.
 
 ## Domain
 

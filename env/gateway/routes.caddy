@@ -28,12 +28,25 @@
 
 # Authenticate via auth. forward_auth never sends the request body, so large
 # uploads cannot break the auth subrequest.
+#
+# Fail closed, independent of how auth routes or answers:
+#   * the trailing "?" drops the client's query, so the subrequest is always
+#     exactly /internal/verify (the original URI still goes in X-Original-URI);
+#   * a 2xx from auth is not enough: the verified X-User-Id must be a UUID,
+#     otherwise 401 (@unverified is defined in the gateway snippet). The client's
+#     X-User-Id is deleted before this, so it can only come from auth.
+# Public routes never import this, so anonymous access there is unchanged.
+# route keeps this order: inside handle, Caddy would otherwise sort respond
+# before forward_auth and answer 401 before the token is even checked.
 (verify) {
-	forward_auth auth:8080 {
-		uri /internal/verify
-		header_up X-Original-Method {method}
-		header_up X-Original-URI {uri}
-		copy_headers X-User-Id
+	route {
+		forward_auth auth:8080 {
+			uri /internal/verify?
+			header_up X-Original-Method {method}
+			header_up X-Original-URI {uri}
+			copy_headers X-User-Id
+		}
+		respond @unverified 401
 	}
 }
 
@@ -53,6 +66,8 @@
 }
 
 (gateway) {
+	# Authenticated routes only (see verify): no valid id from auth -> 401.
+	@unverified not header_regexp X-User-Id ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$
 	@rpc path_regexp ^/pmapa\.
 	@preflight {
 		method OPTIONS
